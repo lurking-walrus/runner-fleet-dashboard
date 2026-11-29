@@ -1,5 +1,7 @@
 import { cached } from "./cache";
+import { confirmPolls, parseExpectedPools, type MissingPool } from "./expected-pools";
 import { deriveSlot } from "./github";
+import type { HostCheck } from "./host-health";
 import type { Env } from "./types";
 
 const METRICS_TTL_MS = 15 * 60_000;
@@ -7,18 +9,24 @@ const METRICS_TTL_MS = 15 * 60_000;
 const SLOTS_TTL_MS = 5 * 60_000;
 
 export async function buildState(env: Env) {
-  const [runners, jobs, telemetry, events, pollState, queue] = await Promise.all([
+  const [runners, jobs, telemetry, events, pollState, queue, missing, checks] = await Promise.all([
     env.DB.prepare(`SELECT * FROM runners ORDER BY pool, name`).all(),
     env.DB.prepare(`SELECT * FROM current_jobs`).all(),
     env.DB.prepare(`SELECT * FROM telemetry`).all(),
     env.DB.prepare(`SELECT * FROM events ORDER BY ts DESC LIMIT 100`).all(),
     env.DB.prepare(`SELECT last_run_at, last_ok, last_error FROM poll_state WHERE id = 1`).first(),
     env.DB.prepare(`SELECT body FROM queue_snapshot WHERE id = 1`).first<{ body: string }>(),
+    env.DB.prepare(`SELECT * FROM missing_pools ORDER BY pool`).all<MissingPool>(),
+    env.DB.prepare(`SELECT * FROM host_checks`).all<{ host: string; checks_json: string; updated_at: string }>(),
   ]);
 
   const jobByRunner = new Map((jobs.results as Record<string, unknown>[]).map((j) => [j.runner_name as string, j]));
   const telemetryByHost = new Map(
     (telemetry.results as Record<string, unknown>[]).map((t) => [t.host as string, t]),
+  );
+
+  const checksByHost = Object.fromEntries(
+    checks.results.map((c) => [c.host, { checks: JSON.parse(c.checks_json) as HostCheck[], updated_at: c.updated_at }]),
   );
 
   const slots = await cached(env.DB, "slot_usage", SLOTS_TTL_MS, Date.now(), () => buildSlotUsage(env.DB, Date.now()));
@@ -35,8 +43,22 @@ export async function buildState(env: Env) {
     };
   });
 
+  // Filtered by the current setting, so a pool removed from it leaves the page before the next poll.
+  const expected = parseExpectedPools(env.EXPECTED_POOLS);
+  const missingPools = missing.results
+    .filter((m) => expected.includes(m.pool))
+    .map((m) => ({
+      pool: m.pool,
+      missing_since: m.missing_since,
+      down: m.missing_polls >= confirmPolls(env),
+      // A host that still reports while its pool is gone points at the runner supervisor.
+      telemetry: telemetryByHost.get(m.pool) ?? null,
+    }));
+
   return {
     runners: enrichedRunners,
+    missing_pools: missingPools,
+    host_checks: checksByHost,
     // job_history and telemetry_samples are scanned for these figures (thousands of rows), so they
     // are recomputed at most every 15 minutes, not on every 20-second dashboard poll.
     metrics: await cached(env.DB, "metrics", METRICS_TTL_MS, Date.now(), () => buildMetrics(env)),

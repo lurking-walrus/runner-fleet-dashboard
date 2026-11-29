@@ -1,7 +1,8 @@
 # fleet-agent
 
 Zero-dependency Node script that reports one physical host's CPU/RAM/disk/uptime
-to the dashboard. Run one instance per **physical machine**, not per runner —
+(and, optionally, [health checks](#health-checks) of its runner machinery) to the
+dashboard. Run one instance per **physical machine**, not per runner —
 several runner processes on the same box (e.g. the four `ci-host-a-linux*`
 runners) share one host and therefore one agent.
 
@@ -45,6 +46,34 @@ and fill in:
 - `TELEMETRY_TOKEN` — same value as the dashboard's `TELEMETRY_TOKEN` secret
 - `HOST_ID` — see table above
 - `LOCATION` — optional, e.g. `"Build host A (Linux)"`
+- `HEALTH_CHECKS` — optional, see below
+
+## Health checks
+
+Set `HEALTH_CHECKS` so the dashboard can flag a stopped runner supervisor or egress proxy on this
+host. It is a comma-separated list of at most 20 checks (the rest are ignored):
+
+| Spec | Healthy when | Platforms |
+|---|---|---|
+| `unit:<systemd system unit>` | `systemctl is-active` says `active` | Linux |
+| `process:<exact process name>` | `pgrep -x` finds it | Linux, macOS |
+
+```bash
+HEALTH_CHECKS=unit:docker.service,unit:mbp-ephemeral@1.service,process:squid
+```
+
+Each report then carries `checks: [{ name, ok, detail }]`, where `name` is the spec and `detail` is
+a short state (`active`, `failed`, `inactive`, `running`, `not running`) or the reason the check
+could not run. A check that times out (5s), errors, has an unknown kind or is unsupported on the
+platform reports `ok: false`; the rest of the reading is still sent.
+
+- The checks need no privileges and do not use the Docker socket.
+- `unit:` queries the system manager, not `systemctl --user`. A unit that does not exist reports
+  `inactive`.
+- `process:` matches the whole process name literally, not the command line. Linux truncates process
+  names to 15 characters, so a longer name never matches there.
+- Checks see only the machine (or VM) the agent runs in.
+- If several pools are listed in `HOST_ID`, each receives the same checks.
 
 ## Run it
 

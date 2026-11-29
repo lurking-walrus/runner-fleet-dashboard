@@ -18,6 +18,12 @@ async function notify(env: Env, message: string) {
   }
 }
 
+/** Logs a fleet-health event and pushes it to the webhook. The caller rate-limits. */
+export async function raiseEvent(env: Env, event: Parameters<typeof logEvent>[1], now: string) {
+  await logEvent(env.DB, event, now);
+  await notify(env, `runner-fleet-dashboard: ${event.message}`);
+}
+
 /** Call after a failed poll has been recorded. Raises once the failure streak hits the threshold. */
 export async function alertIfPollerFailing(env: Env, error: string, now: string) {
   const threshold = Number(env.POLLER_FAILURE_ALERT_RUNS) || 3;

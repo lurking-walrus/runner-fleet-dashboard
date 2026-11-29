@@ -168,7 +168,7 @@ describe("SqliteOnS3", () => {
     // A migration that ALTERs a telemetry table would write BOTH files in one invocation, and the
     // store commits files one at a time (src/aws/store.ts, migrate()). If you need one, make the
     // telemetry change idempotent (CREATE ... IF NOT EXISTS, or a new table) and update this test.
-    const allowed = new Set(["0001_init.sql", "0003_usage_metrics.sql"]);
+    const allowed = new Set(["0001_init.sql", "0003_usage_metrics.sql", "0011_host_checks.sql"]); // each only CREATEs
     for (const m of migrations) {
       if (allowed.has(m.name)) continue;
       for (const t of TELEMETRY_TABLES) expect(m.sql, `${m.name} touches ${t}`).not.toMatch(new RegExp(`\\b${t}\\b`));
