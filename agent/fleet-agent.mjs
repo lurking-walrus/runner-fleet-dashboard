@@ -25,7 +25,7 @@
 
 import os from "node:os";
 import { execFile, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const AGENT_VERSION = "0.4.0";
 
@@ -99,7 +99,7 @@ function memUsedMb(totalMem) {
       return (totalMem - available) / 1e6;
     }
     if (process.platform === "linux") {
-      const meminfo = spawnSync("cat", ["/proc/meminfo"], { encoding: "utf8" }).stdout;
+      const meminfo = readFileSync("/proc/meminfo", "utf8");
       const totalKb = Number(meminfo.match(/MemTotal:\s+(\d+)/)[1]);
       const availableKb = Number(meminfo.match(/MemAvailable:\s+(\d+)/)[1]);
       return (totalKb - availableKb) / 1e3;
