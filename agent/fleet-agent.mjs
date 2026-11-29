@@ -15,16 +15,19 @@
 //                            reported for each.
 //   LOCATION               optional free-text label, e.g. "Build host A (Linux)"
 //   INTERVAL_SECONDS       default 30; ignored in --once mode
+//   HEALTH_CHECKS          optional comma-separated checks of the runner machinery on this host, at
+//                            most 20: unit:<systemd system unit> (healthy when active) or
+//                            process:<exact process name> (healthy when `pgrep -x` finds it).
 //
 // Usage:
 //   node fleet-agent.mjs            # runs forever, posts every INTERVAL_SECONDS
 //   node fleet-agent.mjs --once     # single reading then exit (for cron / Task Scheduler)
 
 import os from "node:os";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 
-const AGENT_VERSION = "0.3.0";
+const AGENT_VERSION = "0.4.0";
 
 function requireEnv(name) {
   const v = process.env[name];
@@ -49,6 +52,16 @@ const HOST_IDS = requireEnv("HOST_ID")
 const LOCATION = process.env.LOCATION ?? undefined;
 const INTERVAL_MS = Number(process.env.INTERVAL_SECONDS ?? 30) * 1000;
 const ONCE = process.argv.includes("--once");
+const MAX_CHECKS = 20;
+const CHECK_TIMEOUT_MS = 5_000;
+const ALL_CHECKS = (process.env.HEALTH_CHECKS ?? "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+const HEALTH_CHECKS = ALL_CHECKS.slice(0, MAX_CHECKS);
+if (ALL_CHECKS.length > MAX_CHECKS) {
+  console.error(`HEALTH_CHECKS has ${ALL_CHECKS.length} entries; ignoring all after the first ${MAX_CHECKS}`);
+}
 
 function cpuSnapshot() {
   let idle = 0;
@@ -126,12 +139,78 @@ function diskUsageGb() {
   }
 }
 
+// Runs a command without a shell. Always resolves, within CHECK_TIMEOUT_MS even if the child
+// cannot be killed.
+function run(command, args) {
+  return new Promise((resolve) => {
+    let timer;
+    const child = execFile(command, args, { encoding: "utf8" }, (error, stdout, stderr) => {
+      clearTimeout(timer);
+      resolve({ error, stdout, stderr });
+    });
+    timer = setTimeout(() => {
+      resolve({ timedOut: true });
+      child.kill("SIGKILL");
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
+    }, CHECK_TIMEOUT_MS);
+  });
+}
+
+// Why a command gave no answer: it timed out, is not installed, or printed an error.
+function failureReason(command, { timedOut, error, stderr }) {
+  if (timedOut) return `${command} timed out after ${CHECK_TIMEOUT_MS / 1000}s`;
+  if (error?.code === "ENOENT") return `${command} not found`;
+  return stderr?.trim().split("\n")[0] || error?.message || `${command} printed nothing`;
+}
+
+async function checkUnit(unit) {
+  if (process.platform !== "linux") return { ok: false, detail: `unit checks are unsupported on ${process.platform}` };
+  const res = await run("systemctl", ["is-active", "--", unit]);
+  // A unit that is not active exits non-zero but still prints its state.
+  const state = res.stdout?.trim();
+  if (state) return { ok: state === "active", detail: state };
+  return { ok: false, detail: failureReason("systemctl", res) };
+}
+
+async function checkProcess(name) {
+  if (process.platform === "win32") return { ok: false, detail: "process checks are unsupported on win32" };
+  // pgrep takes a regular expression; escape it so the name is matched literally.
+  const res = await run("pgrep", ["-x", "--", name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")]);
+  if (!res.timedOut && !res.error) return { ok: true, detail: "running" };
+  // Exit status 1 is "no match"; anything else means the check itself failed.
+  if (res.error?.code !== 1) return { ok: false, detail: failureReason("pgrep", res) };
+  // The Linux kernel keeps only 15 characters of a process name, so a longer one never matches.
+  if (process.platform === "linux" && Buffer.byteLength(name) > 15) {
+    return { ok: false, detail: "not running (Linux process names are at most 15 characters)" };
+  }
+  return { ok: false, detail: "not running" };
+}
+
+async function runCheck(spec) {
+  try {
+    const [, kind, target] = spec.match(/^([^:]*):(.*)$/) ?? [];
+    const check = kind === "unit" ? checkUnit : kind === "process" ? checkProcess : undefined;
+    let result;
+    if (!check) result = { ok: false, detail: "unknown check kind (expected unit:<name> or process:<name>)" };
+    else if (!target.trim()) result = { ok: false, detail: `missing ${kind} name` };
+    else result = await check(target.trim());
+    return { name: spec, ok: result.ok, detail: result.detail.slice(0, 200) };
+  } catch (err) {
+    return { name: spec, ok: false, detail: String(err.message).slice(0, 200) };
+  }
+}
+
 async function readTelemetry() {
   const disk = diskUsageGb();
   const totalMem = os.totalmem();
+  const cpuPct = await cpuPercent();
+  // After the CPU sample, so the checks' own processes do not count towards it.
+  const checks = HEALTH_CHECKS.length ? await Promise.all(HEALTH_CHECKS.map(runCheck)) : undefined;
   return {
     location: LOCATION,
-    cpu_pct: await cpuPercent(),
+    cpu_pct: cpuPct,
     cpu_count: os.cpus().length,
     load_avg_1m: os.loadavg()[0] ?? 0,
     mem_used_mb: memUsedMb(totalMem),
@@ -140,6 +219,7 @@ async function readTelemetry() {
     disk_total_gb: disk.totalGb,
     uptime_s: os.uptime(),
     agent_version: AGENT_VERSION,
+    checks, // omitted from the JSON when HEALTH_CHECKS is unset
   };
 }
 

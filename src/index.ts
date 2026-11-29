@@ -6,6 +6,7 @@ import { buildState } from "./state";
 import { buildTimingReport } from "./timing-report";
 import { TIMING_HTML } from "./timing-page";
 import { upsertTelemetry } from "./db";
+import { saveHostChecks } from "./host-health";
 import type { Env } from "./types";
 
 interface TelemetryPayload {
@@ -20,6 +21,8 @@ interface TelemetryPayload {
   disk_total_gb: number;
   uptime_s: number;
   agent_version: string;
+  /** Agent 0.4.0+, when HEALTH_CHECKS is set. Validated by parseChecks. */
+  checks?: unknown;
 }
 
 function isTelemetryPayload(v: unknown): v is TelemetryPayload {
@@ -67,6 +70,9 @@ export default {
         },
         now,
       );
+      // Never fails the report: just after a deploy, telemetry.db has no host_checks table until the
+      // first cron run has applied the migration.
+      await saveHostChecks(env.DB, payload.host, payload.checks, now).catch((err) => console.warn(`host checks not saved: ${err}`));
       return new Response(null, { status: 204 });
     }
 

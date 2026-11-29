@@ -10,7 +10,7 @@
 // TWO FILES, because of who writes how often:
 //   main.db       everything except telemetry. Written by the 2-minute cron, which holds it for the
 //                 several seconds its GitHub calls take.
-//   telemetry.db  `telemetry` and `telemetry_samples`. Written by every host's agent every 30 s.
+//   telemetry.db  `telemetry`, `telemetry_samples` and `host_checks`. Written by every host's agent every 30 s.
 // In one file, every telemetry write would invalidate the cron's write and the cron would retry for
 // ever. Here each write path writes ONE file. The `main` scope opens main.db and ATTACHes
 // telemetry.db as `tel`; SQLite resolves an unqualified table name in main first, then in attached
@@ -25,7 +25,7 @@ import { d1Over } from "./sqlite-d1";
 export const MAIN_KEY = "main.db";
 export const TELEMETRY_KEY = "telemetry.db";
 /** Tables that live in telemetry.db. A migration may CREATE them (they are moved); see migrate(). */
-export const TELEMETRY_TABLES = ["telemetry", "telemetry_samples"] as const;
+export const TELEMETRY_TABLES = ["telemetry", "telemetry_samples", "host_checks"] as const;
 const LEDGER = "_aws_migrations";
 
 export interface Migration {

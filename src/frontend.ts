@@ -40,6 +40,11 @@ ${FAVICON_LINK}
   .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
   .dot.online { background: var(--green); }
   .dot.offline { background: var(--red); }
+  .dot.waiting { background: var(--amber); }
+  .pool.down { border-color: var(--red); }
+  .pill.down { color: var(--red); border-color: var(--red); }
+  .pill.ok { color: var(--green); border-color: var(--green); }
+  .checks { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
   .runner-name { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12.5px; }
   .pill { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
   .pill.busy { color: var(--blue); border-color: var(--blue); }
@@ -121,14 +126,14 @@ function renderRunner(r) {
       : '<span class="empty">—</span>';
   if (job) {
     const started = fmtAge(job.job_started_at);
-    const prLink = job.pr_url ? \` · <a href="\${job.pr_url}" target="_blank" rel="noopener">PR #\${job.pr_number}</a>\` : "";
-    jobHtml = \`<a href="\${job.run_url}" target="_blank" rel="noopener">\${job.workflow_name} › \${job.job_name}</a>
-      on <strong>\${job.repo}</strong>\${prLink} · started \${started}\`;
+    const prLink = job.pr_url ? \` · <a href="\${esc(job.pr_url)}" target="_blank" rel="noopener">PR #\${job.pr_number}</a>\` : "";
+    jobHtml = \`<a href="\${esc(job.run_url)}" target="_blank" rel="noopener">\${esc(job.workflow_name)} › \${esc(job.job_name)}</a>
+      on <strong>\${esc(job.repo)}</strong>\${prLink} · started \${started}\`;
   }
   return \`<div class="runner-row">
     <span class="dot \${r.status}"></span>
-    <span class="runner-name">\${r.name}</span>
-    <span class="pill">\${r.os}</span>
+    <span class="runner-name">\${esc(r.name)}</span>
+    <span class="pill">\${esc(r.os)}</span>
     <span class="pill \${r.busy ? "busy" : ""}">\${r.status}\${r.busy ? " · busy" : ""}</span>
     <span class="job-info">\${jobHtml}</span>
     \${renderLastJob(r)}
@@ -158,8 +163,29 @@ function renderMetrics(m) {
   return \`<div class="pool-location">usage: \${m.jobs_24h || 0} jobs / \${fmtDur(m.busy_s_24h)} busy (24h) · \${m.jobs_7d || 0} jobs / \${fmtDur(m.busy_s_7d)} busy (7d)\${failed} · last job \${fmtAge(m.last_job_at)}\${cpu}</div>\`;
 }
 
-function renderPool(poolName, runners, metrics) {
-  const telemetry = runners.find((r) => r.telemetry)?.telemetry;
+// An expected pool GitHub lists no runner for. Until it is confirmed down it may just be between two
+// ephemeral registrations.
+function renderMissingRunner(m) {
+  const pill = m.down ? '<span class="pill down">down</span>' : '<span class="pill">waiting</span>';
+  return \`<div class="runner-row">
+    <span class="dot \${m.down ? "offline" : "waiting"}"></span>
+    <span class="runner-name">\${esc(m.pool)}</span>
+    \${pill}
+    <span class="job-info">no runner registered since \${fmtAge(m.missing_since)}\${m.down ? " — check the host and its runner supervisor" : ""}</span>
+  </div>\`;
+}
+
+// The agent's health checks. They age with the telemetry, so say when they were taken.
+function renderChecks(h) {
+  if (!h) return "";
+  const pills = h.checks.map(function (c) {
+    return '<span class="pill ' + (c.ok ? "ok" : "down") + '" title="' + esc(c.detail) + '">' + esc(c.name) + (c.ok ? "" : " · " + esc(c.detail || "failing")) + "</span>";
+  }).join(" ");
+  return '<div class="checks">' + pills + ' <span class="pool-location">checked ' + fmtAge(h.updated_at) + "</span></div>";
+}
+
+function renderPool(poolName, runners, metrics, missing, checks) {
+  const telemetry = missing ? missing.telemetry : runners.find((r) => r.telemetry)?.telemetry;
   const location = telemetry?.location || POOL_LOCATIONS[poolName] || poolName;
   const meters = telemetry
     ? \`<div class="meters">
@@ -170,13 +196,14 @@ function renderPool(poolName, runners, metrics) {
       <div class="pool-location">telemetry \${fmtAge(telemetry.updated_at)}</div>\`
     : '<div class="pool-location">no telemetry agent reporting for this host</div>';
 
-  return \`<div class="pool">
+  return \`<div class="pool\${missing && missing.down ? " down" : ""}">
     <div class="pool-head">
-      <div><div class="pool-name">\${location}</div></div>
+      <div><div class="pool-name">\${esc(location)}</div></div>
       \${meters}
     </div>
+    \${renderChecks(checks)}
     \${renderMetrics(metrics)}
-    \${runners.map(renderRunner).join("")}
+    \${missing ? renderMissingRunner(missing) : runners.map(renderRunner).join("")}
   </div>\`;
 }
 
@@ -212,7 +239,7 @@ function renderEvent(e) {
   return \`<div class="event">
     <span class="event-sev \${e.severity}"></span>
     <span class="event-ts">\${fmtAge(e.ts)}</span>
-    <span>\${e.message}\${e.repo ? \` <span class="empty">(\${e.repo})</span>\` : ""}</span>
+    <span>\${esc(e.message)}\${e.repo ? \` <span class="empty">(\${esc(e.repo)})</span>\` : ""}</span>
   </div>\`;
 }
 
@@ -235,8 +262,13 @@ async function refresh() {
   for (const r of data.runners) {
     (pools[r.pool] ??= []).push(r);
   }
+  const missing = {};
+  for (const m of data.missing_pools || []) {
+    missing[m.pool] = m;
+    pools[m.pool] ??= [];
+  }
   const poolsEl = document.getElementById("pools");
-  poolsEl.innerHTML = Object.keys(pools).sort().map((p) => renderPool(p, pools[p], data.metrics && data.metrics[p])).join("") || '<div class="empty">no runners seen yet</div>';
+  poolsEl.innerHTML = Object.keys(pools).sort().map((p) => renderPool(p, pools[p], data.metrics && data.metrics[p], missing[p], data.host_checks && data.host_checks[p])).join("") || '<div class="empty">no runners seen yet</div>';
 
   const eventsEl = document.getElementById("events");
   eventsEl.innerHTML = data.events.length ? data.events.map(renderEvent).join("") : '<div class="empty">nothing to report</div>';

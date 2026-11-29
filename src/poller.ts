@@ -13,6 +13,7 @@ import {
 } from "./db";
 import {
   CallBudget,
+  derivePool,
   listOrgRepos,
   listQueuedJobs,
   listRunnersForScope,
@@ -22,7 +23,9 @@ import {
 } from "./github";
 import { summarizeQueue } from "./queue";
 import { pruneRollups, rollupPendingDay } from "./timing-report";
-import { alertIfPollerFailing, alertIfPollerRecovered } from "./alerts";
+import { checkExpectedPools, confirmPolls as offlineConfirmPolls } from "./expected-pools";
+import { alertIfPollerFailing, alertIfPollerRecovered, raiseEvent } from "./alerts";
+import { detectHostIssues } from "./host-health";
 import { resolveGithubToken } from "./github-auth";
 import { effectiveRunnerStatus, type PrevRunner } from "./runner-status";
 import type { Env, PollScope } from "./types";
@@ -45,7 +48,7 @@ export async function runPoll(env: Env) {
       `SELECT name, status, busy, version, offline_reports FROM runners`,
     ).all<PrevRunner & { name: string; version: string }>();
     for (const row of prevRows) prevStatus.set(row.name, row);
-    const confirmPolls = Number(env.OFFLINE_CONFIRM_POLLS) || 3;
+    const confirmPolls = offlineConfirmPolls(env);
 
     for (const entry of allRunners) {
       const { scopeLabel } = entry;
@@ -84,6 +87,7 @@ export async function runPoll(env: Env) {
       allRunners.map((r) => r.runner.name),
       now,
     );
+    await checkExpectedPools(env, new Set(allRunners.map((r) => derivePool(r.runner.name))), now);
 
     // Resolve what each busy runner is currently doing.
     const busyByScope = new Map<string, Set<string>>();
@@ -134,6 +138,7 @@ export async function runPoll(env: Env) {
     }
 
     await detectIssues(env, now);
+    await detectHostIssues(env, now);
     await alertIfPollerRecovered(env, now);
     await recordPoll(env.DB, true, null, now);
   } catch (err) {
@@ -200,8 +205,8 @@ async function detectIssues(env: Env, now: string) {
       .all();
     if (recent.length > 0) continue;
     const durationMsg = Number.isFinite(offlineForMs) ? `for ${Math.round(offlineForMs / 60000)}m` : "for an unknown duration (offline since before this dashboard started tracking it)";
-    await logEvent(
-      env.DB,
+    await raiseEvent(
+      env,
       {
         severity: "error",
         kind: "runner_stuck_offline",

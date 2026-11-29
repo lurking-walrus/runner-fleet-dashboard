@@ -34,6 +34,19 @@ from each agent's own uncommitted `.env` via `LOCATION`.
   GitHub's runners API can report the whole fleet offline while it is running jobs (2026-11-24 from
   03:02 UTC: windows of up to ~6 minutes, every 10-15 minutes, with host telemetry still arriving),
   and each window used to turn every runner red. A runner never seen before takes GitHub's word at once.
+- A pool named in `EXPECTED_POOLS` (`wrangler.jsonc` vars; a Lambda environment variable of the
+  same name overrides it) must always have at least one registered runner. GitHub removes ephemeral
+  runners that stay offline, so a dead pool would otherwise just leave the page. After
+  `OFFLINE_CONFIRM_POLLS` polls without one, the pool stays on the page marked down and a
+  `pool_missing` event is logged, repeated hourly until it returns (`pool_returned`). Before that it
+  reads "waiting", which a one-slot pool can show briefly between two jobs. Add new pools to the list
+  and remove retired ones.
+- Host health: an agent with `HEALTH_CHECKS` set reports whether the runner machinery is up
+  (supervisor units, an egress proxy process); the pool shows each check, and one failing for
+  `HEALTH_CHECK_CONFIRM_MINUTES` (5) logs `health_check_failed` hourly. Memory at or above
+  `MEM_ALERT_PCT` (90) for ~10 minutes, or disk at or above `DISK_ALERT_PCT` (90), logs
+  `resource_pressure`. With `ALERT_WEBHOOK_URL` set, these, `pool_missing`/`pool_returned`,
+  `runner_stuck_offline` and the poller alerts are also posted to the webhook.
 - Runners are grouped into a "pool" (one physical host) by stripping a
   trailing `-N` from the runner name — `ci-host-a-linux-3` groups
   under `ci-host-a-linux`.

@@ -13,6 +13,16 @@
     // Comma-separated "org:<name>" / "repo:<owner>/<name>" scopes to poll for runners.
     // Personal-account self-hosted runners only exist per-repo, so list them explicitly.
     "POLL_SCOPES": "org:Lurking-Walrus",
+    // Comma-separated runner pools that must always have at least one registered runner (the runner
+    // name minus its slot and ephemeral timestamp). A listed pool GitHub shows no runner for, for
+    // OFFLINE_CONFIRM_POLLS polls in a row, is shown as down and logged hourly. Empty turns this off.
+    // Remove a pool here when you retire it.
+    "EXPECTED_POOLS": "mac-linux-arm64,mac-native-signing,mbp-ubuntu,win-desktop,wsl-ephemeral",
+    // A host check the agent reports as failing for this long is logged (and sent to the webhook).
+    "HEALTH_CHECK_CONFIRM_MINUTES": "5",
+    // Memory at or above this percentage for ~10 minutes, or disk at or above it, is logged hourly.
+    "MEM_ALERT_PCT": "90",
+    "DISK_ALERT_PCT": "90",
     // How many minutes a job can occupy a runner before it's flagged as long-running.
     "LONG_RUNNING_JOB_MINUTES": "60",
     // How many minutes telemetry can go stale before it's flagged.
