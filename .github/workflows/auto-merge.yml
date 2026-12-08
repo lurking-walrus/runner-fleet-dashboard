@@ -19,7 +19,11 @@ jobs:
     # The head-repo check is load-bearing and must not be relaxed: it restricts
     # auto-merge to same-repo branches, so a fork PR from a stranger can never
     # queue itself for merge.
-    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
+    #
+    # Dependabot's own pushes are left to dependabot-auto-merge.yml, which merges with the
+    # automation App's token (so release.yml's `push` trigger fires) after re-checking the lockfile
+    # against the current main. Both merging the same PR would race.
+    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest # allow-bare-runner: public repository: a fork PR must never reach the self-hosted fleet, and hosted minutes are free here
     steps:
       # Merging here (rather than `gh pr merge --auto`, which defers the actual

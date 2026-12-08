@@ -136,6 +136,10 @@ a patch, `feat!:` or a `BREAKING CHANGE:` footer a major; `chore:`, `docs:`, `te
 nothing. Each release is a `vX.Y.Z` tag on the merge commit plus a GitHub Release with the notes.
 The private config repo watches the latest release and opens the PR that pins our deployment to
 it, so a `feat:` or `fix:` merge is what reaches production; anything else waits for the next one.
+Every merge path reaches `release.yml`: a person's or the automation App's merge fires `push`,
+`auto-merge.yml` dispatches it after its own merge, and a three-hourly schedule picks up a merge
+nothing announced (GitHub's background auto-merge, which runs as `GITHUB_TOKEN`). Dependabot PRs
+are merged by `dependabot-auto-merge.yml` with the App's token.
 
 ### Public hostname
 
