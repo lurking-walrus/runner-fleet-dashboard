@@ -9,12 +9,20 @@ name: Release
 # and opens a PR that pins the deploy to that tag's commit (see its
 # runner-fleet-dashboard-bump.yml). This public repository holds no credential for that.
 #
-# Triggers: a merge by a person fires `push`. A merge made by auto-merge.yml (GITHUB_TOKEN) fires
-# no `push` workflows, so auto-merge.yml dispatches this one after it merges. Both can happen for
-# one commit; semantic-release finds the tag already there and releases nothing the second time.
+# Triggers: a merge by a person, or by dependabot-auto-merge.yml with the automation App's token,
+# fires `push`. A merge made by auto-merge.yml (GITHUB_TOKEN) fires no `push` workflows, so
+# auto-merge.yml dispatches this one after it merges. The one merge nothing announces is
+# auto-merge.yml's fallback, when checks run past its wait: GitHub's background auto-merge lands it
+# later, as GITHUB_TOKEN, and starts nothing. The schedule is the backstop for that: semantic-release
+# reads every commit since the last tag, so a late run releases what was missed, and a run with
+# nothing new releases nothing. Two runs for one commit are equally harmless: the second finds the
+# tag already there. (The org's deploy-follows-main reconciler does the same job for private
+# repositories, but a public repository cannot call a workflow in a private one.)
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: "41 */3 * * *"
   workflow_dispatch:
 
 permissions:
