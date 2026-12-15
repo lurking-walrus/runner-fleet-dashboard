@@ -9,7 +9,7 @@ import { constantTimeEqual } from "../session";
 import { handleLogin, handleLogout, LoginLimiter, type LoginConfig, type LoginResult } from "./login";
 import type { Env } from "../types";
 import { S3BlobStore, type BlobStore } from "./blob-store";
-import { cachedSecrets, missingRequired, settingsFrom, ssmSecretLoader, type SecretLoader, type Settings } from "./config";
+import { missingRequired, settingsFrom, ssmSecretLoader, type SecretLoader, type Settings } from "./config";
 import { SqliteOnS3, type Migration } from "./store";
 
 /** Lambda Function URL event, payload format 2.0 (the fields used here). */
@@ -168,7 +168,7 @@ function productionApp(): App {
     migrations: loadMigrations(join(root, "migrations")),
     dir: "/tmp/runner-fleet-dashboard",
     settings: settingsFrom(vars, process.env),
-    secrets: cachedSecrets(ssmSecretLoader(prefix)),
+    secrets: ssmSecretLoader(prefix),
   });
 }
 

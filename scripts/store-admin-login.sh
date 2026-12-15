@@ -9,7 +9,7 @@
 #                                   on later runs (changing the password does not log you out), unless
 #                                   --rotate-session-key is given (which ends every session)
 # Once all three exist the Lambda serves the login page and stops accepting Basic Auth (within the
-# 10-minute secrets cache).
+# 10 minutes: a warm Lambda checks the parameter versions that often).
 #
 # Usage: AWS_PROFILE=<admin profile> scripts/store-admin-login.sh [--rotate-session-key]
 #   SSM_PREFIX (default /runner-fleet-dashboard), AWS_REGION (default us-west-2),
@@ -71,4 +71,4 @@ if $rotate || ! aws ssm get-parameter --region "$region" --name "$prefix/SESSION
 else
   echo "SSM: $prefix/SESSION_SIGNING_KEY kept"
 fi
-echo "The login applies within 10 minutes (the Lambda's secrets cache), or at once after a redeploy."
+echo "The login applies within 10 minutes (a warm Lambda checks for changed parameters that often), or at once after a redeploy."
