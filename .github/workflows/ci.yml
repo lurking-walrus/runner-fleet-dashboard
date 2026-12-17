@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 10
     name: Type check
     # Hardcoded hosted, not the org's canonical routing expression. This repo is
-    # PUBLIC: per Lurking-Walrus/.github-private docs/CI-RUNNER-ROUTING.md a
+    # PUBLIC: per Lurking-Walrus/gh-automation-private docs/CI-RUNNER-ROUTING.md a
     # public repo always runs on ubuntu-latest, because a fork PR would
     # otherwise get arbitrary code execution on self-hosted hardware. Public
     # repos also get free hosted minutes, so there is nothing to gain. Do not

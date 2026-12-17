@@ -5,7 +5,7 @@ name: Release
 # merge commit vX.Y.Z and publishes a GitHub Release with the notes. Nothing else: the package is
 # private, no npm publish, and no commit back to main.
 #
-# Deploying is downstream: Lurking-Walrus/.github-private polls this repository's latest release
+# Deploying is downstream: Lurking-Walrus/gh-automation-private polls this repository's latest release
 # and opens a PR that pins the deploy to that tag's commit (see its
 # runner-fleet-dashboard-bump.yml). This public repository holds no credential for that.
 #
