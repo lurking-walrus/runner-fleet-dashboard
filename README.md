@@ -185,7 +185,7 @@ npm run build:lambda
 - **Slowest jobs** and **slowest steps**: p50/p90/max and slot-minutes per day, ranked by total time
   consumed. That ranking, not p50, is the "what to speed up next" list.
 - **Daily trend** (30 days) of p50/p90 for the top jobs, steps and each pool's queue, with the
-  pre-fix baselines and known changes from `Lurking-Walrus/.github-private` docs/RUNNER-FLEET.md
+  pre-fix baselines and known changes from `Lurking-Walrus/gh-automation-private` docs/RUNNER-FLEET.md
   drawn on it (`src/timing-notes.ts`; add a line there when something ships).
 
 Percentiles are exact nearest-rank, computed in SQL (window functions), so any number can be

@@ -12,7 +12,7 @@ permissions:
 jobs:
   enable-auto-merge:
     timeout-minutes: 20
-    # Inlined rather than calling Lurking-Walrus/.github-private's reusable
+    # Inlined rather than calling Lurking-Walrus/gh-automation-private's reusable
     # workflow: this repo is public and that one is private, so the call would
     # not reliably resolve. Kept behaviourally identical to it.
     #
@@ -66,7 +66,7 @@ jobs:
           fi
 
       # deploy.yml went with the Cloudflare Worker (#36). What a merge starts now is release.yml:
-      # it cuts a version if the merged title is a feat/fix, and .github-private picks the release
+      # it cuts a version if the merged title is a feat/fix, and gh-automation-private picks the release
       # up and opens the deploy bump.
       - name: Release the merge
         if: steps.merge.outputs.merged == 'true' && github.event.pull_request.base.ref == 'main'

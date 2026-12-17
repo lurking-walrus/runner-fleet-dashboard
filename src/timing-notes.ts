@@ -1,4 +1,4 @@
-// Known changes and known "before" numbers, seeded from Lurking-Walrus/.github-private
+// Known changes and known "before" numbers, seeded from Lurking-Walrus/gh-automation-private
 // docs/RUNNER-FLEET.md ("What changed", "Before and after"). They are drawn on the trend charts so a
 // fix shows up as a drop right where it landed. Pure data plus two matchers; no imports.
 
