@@ -1,5 +1,5 @@
 import { cached } from "./cache";
-import { annotationsFor, baselineFor, ANNOTATIONS, type Annotation, type Baseline } from "./timing-notes";
+import { annotationsFor, baselineFor, timingAnnotations, type Annotation, type Baseline } from "./timing-notes";
 import { KEY_SEP, poolCounts, rankedStats, slotMinutesPerDay, SOURCES, statsSql, type SourceKind, type Stat } from "./timing-stats";
 
 const DAY_MS = 86_400_000;
@@ -261,7 +261,7 @@ export async function buildTimingReport(db: D1Database, now: number = Date.now()
       w7.pools.map((p) => p.pool),
     ),
   );
-  return { generated_at: toIso(now), windows: { "24h": w24, "7d": w7 }, trend, annotations: ANNOTATIONS };
+  return { generated_at: toIso(now), windows: { "24h": w24, "7d": w7 }, trend, annotations: timingAnnotations() };
 }
 
 export type { Baseline };

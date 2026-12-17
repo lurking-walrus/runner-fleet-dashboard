@@ -75,6 +75,19 @@ platform reports `ok: false`; the rest of the reading is still sent.
 - Checks see only the machine (or VM) the agent runs in.
 - If several pools are listed in `HOST_ID`, each receives the same checks.
 
+## Install a released version
+
+Install the agent from a release of this repository rather than copying the file, so every host
+runs the same versioned source (`AGENT_VERSION` in the file; releases are the repository's `vX.Y.Z`
+tags). Pin the tag and the file's SHA-256 in your host config:
+
+```bash
+agent/install.sh --version v1.2.1 --sha256 <sha256 of agent/fleet-agent.mjs at that tag> --dest ~/fleet-agent
+```
+
+It writes only `<dest>/fleet-agent.mjs` and refuses on a checksum mismatch; `.env` and the service
+units below stay yours.
+
 ## Run it
 
 ```bash

@@ -1,0 +1,17 @@
+{
+  "comment": "Per-deployment settings for runner-fleet-dashboard. Copy this file into the repository that deploys the dashboard, replace every value, and build with FLEET_CONFIG=<path> npm run build:lambda. Never put a secret here: secrets live under the deployment's SSM_PREFIX. Keys in vars must be settings that wrangler.jsonc declares.",
+  "vars": {
+    "POLL_SCOPES": "org:example-org",
+    "EXPECTED_POOLS": "linux-x64,linux-arm64"
+  },
+  "timingNotes": {
+    "annotations": [
+      { "date": "2026-11-22", "pool": "linux-arm64", "label": "arm64 image: tool cache seeded" },
+      { "date": "2026-11-23", "text": "Plan", "label": "tofu provider cache" }
+    ],
+    "baselines": [
+      { "kind": "job", "repo": "example-org/app", "name": "Test", "seconds": 546, "label": "before the tool cache: avg 546 s" },
+      { "kind": "step", "repo": "example-org/app", "name": "tofu init", "seconds": 699, "label": "before the provider cache: 699 s" }
+    ]
+  }
+}

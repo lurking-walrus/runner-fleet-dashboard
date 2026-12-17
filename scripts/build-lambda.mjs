@@ -3,7 +3,12 @@
 //   index.mjs     src/aws/handler.ts bundled with esbuild (AWS SDK included, so its version is
 //                 pinned by package-lock.json rather than by whatever the runtime ships)
 //   migrations/   the same migrations D1 applies; the store applies them on S3 (src/aws/store.ts)
-//   vars.json     wrangler.jsonc `vars`, so a setting has one home for both deployments
+//   vars.json     wrangler.jsonc `vars` (the defaults), overlaid with the deployment's fleet config
+//   timing-notes.json  the deployment's chart annotations and baselines (src/timing-notes.ts)
+// The fleet config is a JSON file named by FLEET_CONFIG (deploy/fleet-config.example.json): the
+// org-specific settings (POLL_SCOPES, EXPECTED_POOLS, ...) and timing notes, kept in the deploying
+// repository so this one names no organization. Without it the package builds, and the deployed
+// dashboard refuses to run until POLL_SCOPES is set (src/aws/config.ts missingSettings).
 // Deterministic: fixed order and timestamps, so an unchanged source gives the same zip hash on any
 // machine and the deploy does not update the function for nothing.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -11,6 +16,7 @@ import { crc32, deflateRawSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { parseTimingNotes } from "../src/timing-notes.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, "dist", "lambda");
@@ -43,7 +49,9 @@ for (const f of readdirSync(join(root, "migrations")).filter((n) => n.endsWith("
 // wrangler.jsonc is JSON with // line comments (none inside its string values).
 const jsonc = readFileSync(join(root, "wrangler.jsonc"), "utf8");
 const config = JSON.parse(jsonc.split("\n").filter((l) => !l.trim().startsWith("//")).join("\n"));
-writeFileSync(join(out, "vars.json"), `${JSON.stringify(config.vars, null, 2)}\n`);
+const fleet = loadFleetConfig(process.env.FLEET_CONFIG, config.vars);
+writeFileSync(join(out, "vars.json"), `${JSON.stringify({ ...config.vars, ...fleet.vars }, null, 2)}\n`);
+writeFileSync(join(out, "timing-notes.json"), `${JSON.stringify(fleet.timingNotes, null, 2)}\n`);
 
 const files = [];
 (function walk(dir) {
@@ -56,6 +64,21 @@ const files = [];
 files.sort();
 writeFileSync(zipPath, zip(files.map((name) => ({ name, data: readFileSync(join(out, name)) }))));
 console.log(`built ${zipPath} (${files.length} files)`);
+
+/** Reads and checks the fleet config; an unknown setting or a non-string value fails the build. */
+function loadFleetConfig(path, defaults) {
+  if (!path) {
+    console.warn("FLEET_CONFIG is not set: packaging with no POLL_SCOPES; the dashboard will refuse to run until it is set");
+    return { vars: {}, timingNotes: { annotations: [], baselines: [] } };
+  }
+  const raw = JSON.parse(readFileSync(path, "utf8"));
+  const vars = raw.vars ?? {};
+  for (const [k, v] of Object.entries(vars)) {
+    if (!Object.hasOwn(defaults, k)) throw new Error(`${path}: vars.${k} is not a setting wrangler.jsonc declares`);
+    if (typeof v !== "string") throw new Error(`${path}: vars.${k} must be a string`);
+  }
+  return { vars, timingNotes: parseTimingNotes(raw.timingNotes) };
+}
 
 /**
  * A plain deflate zip, written here rather than with the `zip` CLI (not on every runner image) and

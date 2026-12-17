@@ -34,8 +34,8 @@ from each agent's own uncommitted `.env` via `LOCATION`.
   GitHub's runners API can report the whole fleet offline while it is running jobs (2026-11-24 from
   03:02 UTC: windows of up to ~6 minutes, every 10-15 minutes, with host telemetry still arriving),
   and each window used to turn every runner red. A runner never seen before takes GitHub's word at once.
-- A pool named in `EXPECTED_POOLS` (`wrangler.jsonc` vars; a Lambda environment variable of the
-  same name overrides it) must always have at least one registered runner. GitHub removes ephemeral
+- A pool named in `EXPECTED_POOLS` (the deployment's [fleet config](#deploy-time-configuration); a
+  Lambda environment variable of the same name overrides it) must always have at least one registered runner. GitHub removes ephemeral
   runners that stay offline, so a dead pool would otherwise just leave the page. After
   `OFFLINE_CONFIRM_POLLS` polls without one, the pool stays on the page marked down and a
   `pool_missing` event is logged, repeated hourly until it returns (`pool_returned`). Before that it
@@ -80,15 +80,15 @@ A GitHub App (preferred: installation tokens are minted per poll, nothing to rot
 fine-grained PAT as the fallback. On AWS they are SSM parameters `GH_APP_PRIVATE_KEY` (the `.pem`)
 and optionally `GH_PAT`; `GH_APP_ID` and `GH_APP_INSTALLATION_ID` are Lambda environment variables.
 
-**GitHub App permissions** (create it under the `Lurking-Walrus` org, no webhook, install on the org):
+**GitHub App permissions** (create it under your org, no webhook, install on the org):
 - Organization permissions: **Self-hosted runners: Read-only**, **Administration: Read-only** (to list org repos)
 - Repository permissions: **Actions: Read-only**, **Metadata: Read-only** (Metadata is added automatically)
-- Install on all repositories (or every repo the fleet might run jobs on). To poll personal `kornsour/*`
+- Install on all repositories (or every repo the fleet might run jobs on). To poll a personal account's
   repos via `repo:` scopes, set the App's visibility to "Any account", install it there too, and add
   **Administration: Read-only** at repo level for the runner list.
 
 The `GH_PAT` fallback needs the same permissions, as a fine-grained PAT:
-- Organization permissions on `Lurking-Walrus`: **Self-hosted runners: Read-only**, **Administration: Read-only**
+- Organization permissions on your org: **Self-hosted runners: Read-only**, **Administration: Read-only**
 - Repository permissions on every repo the fleet might run jobs on: **Actions: Read-only**, **Metadata: Read-only**
 - For personal-repo scopes in `POLL_SCOPES`: the same repo permissions plus **Self-hosted runners: Read-only** at repo level
 
@@ -104,8 +104,10 @@ The `GH_PAT` fallback needs the same permissions, as a fine-grained PAT:
   what the tests run against). Writes are S3 conditional writes on the ETag that was read; a lost
   race redoes the work (cron, telemetry) or drops a cache write (page views). Migrations are the
   same files D1 applies.
-- `config.ts`: settings are `wrangler.jsonc` `vars` (copied into the package; no Worker is deployed
-  from that file any more), secrets are SSM SecureString parameters under `SSM_PREFIX`.
+- `config.ts`: settings are `wrangler.jsonc` `vars` (defaults, copied into the package; no Worker is
+  deployed from that file any more) overlaid with the deployment's fleet config and the Lambda
+  environment; secrets are SSM SecureString parameters under `SSM_PREFIX`. With `POLL_SCOPES`
+  unset, every request answers 503 and every scheduled run fails, naming the setting.
 - `login.ts`: the sign-in page for the one admin (below).
 
 ### Sign-in
@@ -148,19 +150,27 @@ Function URL host, an Origin Rule that sets the `Host` header to that host (a Fu
 403 to any other), and a Transform Rule that adds `X-Origin-Auth`. With `ORIGIN_SECRET` set to the
 same value the Lambda refuses everything that did not come through Cloudflare. No Worker is involved.
 
-## Configure what gets polled
+## Deploy-time configuration
 
-`wrangler.jsonc` → `vars.POLL_SCOPES` (the settings file the Lambda package copies), comma-separated:
+This repository names no organization, pool or hostname. Each deployment keeps a fleet config file
+in its own (private) repository, shaped like [`deploy/fleet-config.example.json`](./deploy/fleet-config.example.json),
+and builds with it:
 
+```bash
+FLEET_CONFIG=path/to/fleet-config.json npm run build:lambda
 ```
-org:Lurking-Walrus,repo:kornsour/gh-automation
-```
 
-Currently only `org:Lurking-Walrus` is set — the org's the only place with
-self-hosted runners as of 2026-08-27 (`gh api orgs/Lurking-Walrus/actions/runners`).
-Add `repo:kornsour/<name>` entries here if/when personal-account runners come
-back; `gh api repos/kornsour/<repo>/actions/runners` tells you which repos
-have any.
+- `vars`: settings that `wrangler.jsonc` declares, overriding its defaults. An unknown key or a
+  non-string value fails the build. `POLL_SCOPES` is required: comma-separated `org:<name>` and
+  `repo:<owner>/<name>` scopes to poll (personal-account runners exist only per repo, so list them
+  as `repo:` entries; `gh api repos/<owner>/<repo>/actions/runners` tells you which have any).
+  `EXPECTED_POOLS` is optional.
+- `timingNotes`: the chart annotations (known changes) and baselines (known "before" numbers) drawn
+  on `/timing`. Packaged as `timing-notes.json` and checked at build time and at cold start.
+
+A Lambda environment variable with the same name as a setting overrides the package's value, so
+`POLL_SCOPES` can also come from the infrastructure. The public hostname is the deployment's too:
+the app serves whatever `Host` its edge sends.
 
 ## Install the telemetry agent
 
@@ -185,8 +195,8 @@ npm run build:lambda
 - **Slowest jobs** and **slowest steps**: p50/p90/max and slot-minutes per day, ranked by total time
   consumed. That ranking, not p50, is the "what to speed up next" list.
 - **Daily trend** (30 days) of p50/p90 for the top jobs, steps and each pool's queue, with the
-  pre-fix baselines and known changes from `Lurking-Walrus/gh-automation-private` docs/RUNNER-FLEET.md
-  drawn on it (`src/timing-notes.ts`; add a line there when something ships).
+  pre-fix baselines and known changes from the deployment's fleet config drawn on it
+  (`timingNotes`; add an entry there when something ships).
 
 Percentiles are exact nearest-rank, computed in SQL (window functions), so any number can be
 reproduced by hand. A UTC day is rolled up into `timing_daily` once it is over; today is computed live

@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { annotationsFor, baselineFor } from "../src/timing-notes";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { annotationsFor, baselineFor, parseTimingNotes, setTimingNotes } from "../src/timing-notes";
 import {
   buildTimingReport,
   buildTrend,
@@ -263,21 +265,38 @@ describe("report cache", () => {
 });
 
 describe("baselines and annotations", () => {
+  const example = JSON.parse(readFileSync(join(import.meta.dirname, "..", "deploy", "fleet-config.example.json"), "utf8"));
+  beforeAll(() => setTimingNotes(parseTimingNotes(example.timingNotes)));
+  afterAll(() => setTimingNotes({ annotations: [], baselines: [] }));
+
   it("matches a baseline by repo and exact job name, or by step text", () => {
-    const cm = "Lurking-Walrus/career-manager";
-    expect(baselineFor("job", [cm, "CI", "Vitest", "wsl"])?.seconds).toBe(546);
-    expect(baselineFor("job", [cm, "CI", "Vitest (shard 2)", "wsl"])).toBeUndefined();
-    expect(baselineFor("job", ["other/repo", "CI", "Vitest", "wsl"])).toBeUndefined();
-    expect(baselineFor("step", [cm, "Infra", "Plan and classify", "mac", "Run tofu init"])?.seconds).toBe(699);
+    const app = "example-org/app";
+    expect(baselineFor("job", [app, "CI", "Test", "linux-x64"])?.seconds).toBe(546);
+    expect(baselineFor("job", [app, "CI", "Test (shard 2)", "linux-x64"])).toBeUndefined();
+    expect(baselineFor("job", ["other/repo", "CI", "Test", "linux-x64"])).toBeUndefined();
+    expect(baselineFor("step", [app, "Infra", "Plan", "linux-arm64", "Run tofu init"])?.seconds).toBe(699);
   });
 
   it("scopes annotations to a pool or a name, and leaves fleet-wide ones everywhere", () => {
     const names = (a: ReturnType<typeof annotationsFor>) => a.map((x) => x.label);
-    expect(names(annotationsFor("pool", ["wsl-ephemeral"]))).toEqual(["WSL tool cache + CPU quota (#314)"]);
-    expect(names(annotationsFor("job", ["o/r", "CI", "Plan and classify", "mac-linux-arm64"]))).toEqual([
-      "Mac image: tool cache seeded, memory cap 6 GB",
-      "Gate tofu cache (Plan 1,057 s to about 23 s)",
+    expect(names(annotationsFor("pool", ["linux-arm64"]))).toEqual(["arm64 image: tool cache seeded"]);
+    expect(names(annotationsFor("job", ["o/r", "CI", "Plan and apply", "linux-arm64"]))).toEqual([
+      "arm64 image: tool cache seeded",
+      "tofu provider cache",
     ]);
+  });
+
+  it("has no notes until a deployment supplies them", () => {
+    setTimingNotes({ annotations: [], baselines: [] });
+    expect(annotationsFor("pool", ["linux-arm64"])).toEqual([]);
+    expect(baselineFor("job", ["example-org/app", "CI", "Test", "x"])).toBeUndefined();
+    setTimingNotes(parseTimingNotes(example.timingNotes));
+  });
+
+  it("rejects malformed notes, naming the entry", () => {
+    expect(() => parseTimingNotes({ annotations: [{ label: "x" }] })).toThrow(/annotations\[0\]/);
+    expect(() => parseTimingNotes({ baselines: [{ kind: "job", repo: "a/b", name: "n", label: "l" }] })).toThrow(/baselines\[0\]/);
+    expect(parseTimingNotes(undefined)).toEqual({ annotations: [], baselines: [] });
   });
 });
 
