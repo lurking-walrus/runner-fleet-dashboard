@@ -222,7 +222,7 @@ function renderQueue(q) {
     : q.waiting + (q.partial ? "+" : "") + " job" + (q.waiting === 1 ? "" : "s") + " waiting · oldest " + fmtWait(q.oldest_s);
   const note = [
     "as of " + fmtAge(q.taken_at) + (stale ? " (STALE: the snapshot tick has not run)" : ""),
-    q.partial ? "partial: GitHub-call budget ran out, so the real count is at least this" : "",
+    q.partial ? "partial: the GitHub-call budget ran out or GitHub did not answer for a repo, so the real count is at least this" : "",
     q.repos_skipped ? q.repos_skipped + " repos not read" : "",
     q.ghost_runs ? q.ghost_runs + " run(s) queued over 3 days ignored" : "",
   ].filter(Boolean).join(" · ");

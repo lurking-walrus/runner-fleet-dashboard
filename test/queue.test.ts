@@ -104,6 +104,43 @@ describe("listQueuedJobs", () => {
     expect(r.reposSkipped).toBeGreaterThan(0);
   });
 
+  it("skips a repo GitHub answers with a 5xx and keeps the rest, marked partial", async () => {
+    const urls = stub();
+    const ok = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/repos/o/bad/")) {
+        urls.push(url);
+        return new Response('{"message":"Server Error"}', { status: 500 });
+      }
+      return ok(url);
+    });
+    const r = await listQueuedJobs("o", ["bad", "good"], "t", new CallBudget(10), NOW, opts);
+    expect(r.partial).toBe(true);
+    expect(r.reposSkipped).toBe(1);
+    expect(r.jobs.map((j) => j.repo)).toEqual(["o/good"]);
+  });
+
+  it("skips one run whose jobs list fails and keeps the repo's other runs", async () => {
+    stub();
+    const ok = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/runs?status=queued")) {
+        return Response.json({
+          workflow_runs: [
+            { id: 1, name: "CI", html_url: "h1", status: "queued", run_attempt: 1, pull_requests: [], created_at: "2026-11-23T11:55:00Z" },
+            { id: 3, name: "Docs", html_url: "h3", status: "queued", run_attempt: 1, pull_requests: [], created_at: "2026-11-23T11:55:00Z" },
+          ],
+        });
+      }
+      if (url.includes("/runs/1/jobs")) return new Response("{}", { status: 502 });
+      return ok(url);
+    });
+    const r = await listQueuedJobs("o", ["r"], "t", new CallBudget(10), NOW, opts);
+    expect(r.partial).toBe(true);
+    expect(r.runsScanned).toBe(1);
+    expect(r.jobs).toHaveLength(1);
+  });
+
   it("only reads maxRepos repos and says how many were left out", async () => {
     stub();
     const r = await listQueuedJobs("o", ["a", "b", "c"], "t", new CallBudget(50), NOW, { ...opts, maxRepos: 1 });
