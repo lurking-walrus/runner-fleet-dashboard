@@ -296,14 +296,31 @@ export async function listQueuedJobs(
       reposSkipped += todo.length - i;
       break;
     }
-    const res = await gh(`/repos/${owner}/${repo}/actions/runs?status=queued&per_page=100`, token);
-    const body = (await res.json()) as { workflow_runs: GhRun[] };
+    let body: { workflow_runs: GhRun[] };
+    try {
+      const res = await gh(`/repos/${owner}/${repo}/actions/runs?status=queued&per_page=100`, token);
+      body = (await res.json()) as { workflow_runs: GhRun[] };
+    } catch (err) {
+      // One repo GitHub can't answer for (a 5xx, a timeout) leaves the count a floor, like the budget
+      // running out; it used to fail the whole snapshot and keep the previous one.
+      console.warn(`queue snapshot: skipped ${repo}: ${err instanceof Error ? err.message.split("\n")[0] : err}`);
+      partial = true;
+      reposSkipped += 1;
+      continue;
+    }
     for (const run of body.workflow_runs) {
       if (run.created_at && nowMs - Date.parse(run.created_at) > opts.ghostAfterMs) {
         ghostRuns += 1;
         continue;
       }
-      const runJobs = await listRunJobs(owner, repo, run.id, token, "latest", budget);
+      let runJobs: GhJob[] | null;
+      try {
+        runJobs = await listRunJobs(owner, repo, run.id, token, "latest", budget);
+      } catch (err) {
+        console.warn(`queue snapshot: skipped run ${repo}#${run.id}: ${err instanceof Error ? err.message.split("\n")[0] : err}`);
+        partial = true;
+        continue;
+      }
       if (runJobs === null) {
         partial = true;
         break;

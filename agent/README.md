@@ -68,6 +68,11 @@ could not run. A check that times out (5s), errors, has an unknown kind or is un
 platform reports `ok: false`; the rest of the reading is still sent.
 
 - The checks need no privileges and do not use the Docker socket.
+- Don't run the agent as a systemd `DynamicUser=yes` service when it has `unit:` checks. A dynamic
+  user may not be able to reach the system D-Bus, and then every `unit:` check reports `Failed to
+  retrieve unit state: Transport endpoint is not connected` while the units are running. Use an
+  ordinary system user (`useradd --system --no-create-home --shell /usr/sbin/nologin fleet-agent`,
+  then `User=fleet-agent` in the unit). `process:` checks work either way.
 - `unit:` queries the system manager, not `systemctl --user`. A unit that does not exist reports
   `inactive`.
 - `process:` matches the whole process name literally, not the command line. Linux truncates process
