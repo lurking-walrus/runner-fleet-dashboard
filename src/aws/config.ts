@@ -93,6 +93,13 @@ export function ssmSecretLoader(prefix: string, ssm: SsmLike = new SSMClient({})
   };
 }
 
+/** Settings a deployment must supply (its fleet config or the Lambda environment): no org defaults. */
+export const REQUIRED_SETTINGS = ["POLL_SCOPES"] as const;
+
+export function missingSettings(settings: Settings): string[] {
+  return REQUIRED_SETTINGS.filter((k) => !settings[k]?.trim());
+}
+
 export function missingRequired(secrets: Partial<Secrets>): string[] {
   const missing: string[] = REQUIRED_SECRETS.filter((k) => !secrets[k]);
   if (dashboardAuthMode(secrets) === "unconfigured") {

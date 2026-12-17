@@ -183,6 +183,24 @@ describe("Lambda handler", () => {
     expect(res).toMatchObject({ statusCode: 503 });
   });
 
+  it("refuses requests and scheduled runs when the deployment set no POLL_SCOPES", async () => {
+    const blobs = new MemoryBlobStore();
+    for (const scopes of ["", "  "]) {
+      const a = createApp({ blobs, migrations, dir: tmp(), settings: settingsFrom({ POLL_SCOPES: scopes }, {}), secrets: async () => SECRETS });
+      const err = vi.spyOn(console, "error").mockImplementation(() => {});
+      expect(await handle(a, http("GET", "/api/state", { auth: basic }))).toMatchObject({ statusCode: 503 });
+      expect(err.mock.calls.join(" ")).toContain("POLL_SCOPES");
+      err.mockRestore();
+      expect(await handle(a, http("POST", "/api/telemetry", { auth: "Bearer t", body: telemetry("h") }))).toMatchObject({ statusCode: 503 });
+      await expect(handle(a, { source: "aws.events", "detail-type": "Scheduled Event", time: "2026-12-16T00:02:00Z" })).rejects.toThrow(/POLL_SCOPES/);
+    }
+    expect(blobs.objects.size).toBe(0);
+  });
+
+  it("takes POLL_SCOPES from the Lambda environment when the package has none", () => {
+    expect(settingsFrom({ POLL_SCOPES: "" }, { POLL_SCOPES: "org:Other" }).POLL_SCOPES).toBe("org:Other");
+  });
+
   it("rejects bad credentials before reading the database", async () => {
     const { app: a, blobs } = app();
     const res = await handle(a, http("GET", "/api/state", { auth: `Basic ${Buffer.from("u:wrong").toString("base64")}` }));

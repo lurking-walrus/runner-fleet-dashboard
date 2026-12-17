@@ -16,8 +16,8 @@ export interface Secrets {
   // Legacy HTTP Basic Auth, used only while the login above is not configured.
   DASHBOARD_USER?: string;
   DASHBOARD_PASSWORD?: string;
-  // Set when the dashboard sits behind Cloudflare (runners.uresu.com): every HTTP request must carry
-  // it in X-Origin-Auth, which a Cloudflare Transform Rule adds, so the bare Function URL is closed.
+  // Set when the dashboard sits behind an edge (CloudFront or a Cloudflare Transform Rule) that adds
+  // it to every request as X-Origin-Auth, so the bare Function URL is closed.
   ORIGIN_SECRET?: string;
   // Optional: a Slack/Discord-compatible incoming webhook URL. When set, poller failure and
   // recovery alerts are POSTed there as {text, content} in addition to being logged as events.

@@ -1,15 +1,16 @@
 // AWS Lambda entry point (issue #28): the Worker's fetch() and scheduled() handlers, UNCHANGED,
 // behind a Lambda Function URL and an EventBridge rule, with the database in S3 (store.ts).
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import worker from "../index";
 import { runScheduledJob, scheduledJobFor } from "../schedule";
 import { dashboardAuthMode, requireBearer, requireDashboardAuth } from "../auth";
 import { constantTimeEqual } from "../session";
+import { parseTimingNotes, setTimingNotes } from "../timing-notes";
 import { handleLogin, handleLogout, LoginLimiter, type LoginConfig, type LoginResult } from "./login";
 import type { Env } from "../types";
 import { S3BlobStore, type BlobStore } from "./blob-store";
-import { missingRequired, settingsFrom, ssmSecretLoader, type SecretLoader, type Settings } from "./config";
+import { missingRequired, missingSettings, settingsFrom, ssmSecretLoader, type SecretLoader, type Settings } from "./config";
 import { SqliteOnS3, type Migration } from "./store";
 
 /** Lambda Function URL event, payload format 2.0 (the fields used here). */
@@ -66,8 +67,14 @@ async function envFor(app: App, db: D1Database): Promise<Env> {
   return { ...app.settings, ...(await app.secrets()), DB: db } as unknown as Env;
 }
 
+function unsetSettingsMessage(missing: string[]): string {
+  return `not configured: ${missing.join(", ")} unset. Set it in the deployment's fleet config (FLEET_CONFIG at build time, deploy/fleet-config.example.json) or the Lambda environment`;
+}
+
 export async function handle(app: App, event: FunctionUrlEvent | ScheduledEvent): Promise<FunctionUrlResult | void> {
+  const unset = missingSettings(app.settings);
   if (isScheduled(event)) {
+    if (unset.length > 0) throw new Error(unsetSettingsMessage(unset));
     const at = Date.parse(event.time);
     const job = scheduledJobFor(at);
     await app.store.run("main", "retry", async (db) => runScheduledJob(await envFor(app, db), job));
@@ -82,6 +89,11 @@ export async function handle(app: App, event: FunctionUrlEvent | ScheduledEvent)
 }
 
 async function handleHttp(app: App, event: FunctionUrlEvent): Promise<FunctionUrlResult> {
+  const unset = missingSettings(app.settings);
+  if (unset.length > 0) {
+    console.error(`refusing requests: ${unsetSettingsMessage(unset)}`);
+    return text(503, "not configured");
+  }
   const secrets = await app.secrets();
   const missing = missingRequired(secrets);
   if (missing.length > 0) {
@@ -93,7 +105,8 @@ async function handleHttp(app: App, event: FunctionUrlEvent): Promise<FunctionUr
   const headers = new Headers();
   for (const [k, v] of Object.entries(event.headers ?? {})) if (v !== undefined) headers.set(k, v);
 
-  // Behind Cloudflare (runners.uresu.com) a Transform Rule adds X-Origin-Auth; with ORIGIN_SECRET
+  // Behind an edge that adds X-Origin-Auth (a Cloudflare Transform Rule, or a CloudFront origin
+  // custom header) the bare Function URL is closed: with ORIGIN_SECRET
   // set, a request that did not come through it (the bare Function URL) is refused outright.
   const viaEdge = !!secrets.ORIGIN_SECRET && (await constantTimeEqual(headers.get("x-origin-auth") ?? "", secrets.ORIGIN_SECRET));
   if (secrets.ORIGIN_SECRET && !viaEdge) return text(403, "forbidden: use the dashboard's own hostname");
@@ -147,7 +160,7 @@ function text(status: number, body: string): FunctionUrlResult {
   return { statusCode: status, headers: { "content-type": "text/plain" }, body, isBase64Encoded: false };
 }
 
-/** Migrations and vars.json are packaged next to the bundle by scripts/build-lambda.mjs. */
+/** Migrations, vars.json and timing-notes.json are packaged next to the bundle by scripts/build-lambda.mjs. */
 export function loadMigrations(dir: string): Migration[] {
   return readdirSync(dir)
     .filter((n) => n.endsWith(".sql"))
@@ -163,6 +176,8 @@ function productionApp(): App {
   const prefix = process.env.SSM_PREFIX;
   if (!bucket || !prefix) throw new Error("DATA_BUCKET and SSM_PREFIX must be set");
   const vars = JSON.parse(readFileSync(join(root, "vars.json"), "utf8")) as Settings;
+  const notesFile = join(root, "timing-notes.json");
+  setTimingNotes(parseTimingNotes(existsSync(notesFile) ? JSON.parse(readFileSync(notesFile, "utf8")) : undefined));
   return createApp({
     blobs: new S3BlobStore(bucket),
     migrations: loadMigrations(join(root, "migrations")),

@@ -1,6 +1,8 @@
-// Known changes and known "before" numbers, seeded from Lurking-Walrus/gh-automation-private
-// docs/RUNNER-FLEET.md ("What changed", "Before and after"). They are drawn on the trend charts so a
-// fix shows up as a drop right where it landed. Pure data plus two matchers; no imports.
+// Known changes ("annotations") and known "before" numbers ("baselines") drawn on the trend charts,
+// so a fix shows up as a drop right where it landed. They are per-deployment DATA, not code: the
+// deploy's fleet config (scripts/build-lambda.mjs, `timingNotes`) packages them as timing-notes.json
+// and the AWS entry point loads them at cold start with setTimingNotes(). With none, the charts
+// simply carry no notes. No imports.
 
 export interface Annotation {
   date: string; // YYYY-MM-DD (UTC)
@@ -20,29 +22,52 @@ export interface Baseline {
   label: string;
 }
 
-export const ANNOTATIONS: Annotation[] = [
-  { date: "2026-11-22", pool: "mac-linux-arm64", label: "Mac image: tool cache seeded, memory cap 6 GB" },
-  { date: "2026-11-23", pool: "wsl-ephemeral", label: "WSL tool cache + CPU quota (#314)" },
-  { date: "2026-11-23", text: "Plan and classify", label: "Gate tofu cache (Plan 1,057 s to about 23 s)" },
-  { date: "2026-11-23", text: "tofu init", label: "Gate tofu cache" },
-];
+export interface TimingNotes {
+  annotations: Annotation[];
+  baselines: Baseline[];
+}
 
-const CM = "Lurking-Walrus/career-manager";
-export const BASELINES: Baseline[] = [
-  { kind: "job", repo: CM, name: "Vitest", seconds: 546, label: "before 2026-11-22: avg 546 s" },
-  { kind: "job", repo: CM, name: "Semgrep", seconds: 364, label: "before 2026-11-22: avg 364 s" },
-  { kind: "job", repo: CM, name: "Build", seconds: 228, label: "before 2026-11-22: avg 228 s" },
-  { kind: "job", repo: CM, name: "Type check", seconds: 144, label: "before 2026-11-22: avg 144 s" },
-  { kind: "job", repo: CM, name: "Lint", seconds: 106, label: "before 2026-11-22: avg 106 s" },
-  { kind: "job", repo: CM, name: "Plan and classify", seconds: 1057, label: "before gate tofu cache: 1,057 s (run 45082181950)" },
-  { kind: "job", repo: CM, name: "Apply", seconds: 729, label: "before gate tofu cache: 729 s (run 45082181950)" },
-  { kind: "step", repo: CM, name: "tofu init", seconds: 699, label: "before gate tofu cache: 699 s (run 45082181950)" },
-];
+let notes: TimingNotes = { annotations: [], baselines: [] };
+
+const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+
+/**
+ * Validates untrusted JSON (the packaged timing-notes.json) and returns it as TimingNotes. Throws
+ * naming the first bad entry, so a broken deploy config fails at cold start instead of drawing
+ * nonsense.
+ */
+export function parseTimingNotes(raw: unknown): TimingNotes {
+  if (raw === undefined || raw === null) return { annotations: [], baselines: [] };
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("timing notes: expected an object");
+  const { annotations = [], baselines = [] } = raw as Record<string, unknown>;
+  if (!Array.isArray(annotations) || !Array.isArray(baselines)) throw new Error("timing notes: annotations and baselines must be arrays");
+  annotations.forEach((a: Record<string, unknown>, i) => {
+    if (!a || !isStr(a.label) || !isStr(a.date) || !/^\d{4}-\d{2}-\d{2}$/.test(a.date as string)) {
+      throw new Error(`timing notes: annotations[${i}] needs date (YYYY-MM-DD) and label`);
+    }
+    if (a.pool !== undefined && !isStr(a.pool)) throw new Error(`timing notes: annotations[${i}].pool must be a string`);
+    if (a.text !== undefined && !isStr(a.text)) throw new Error(`timing notes: annotations[${i}].text must be a string`);
+  });
+  baselines.forEach((b: Record<string, unknown>, i) => {
+    if (!b || (b.kind !== "job" && b.kind !== "step") || !isStr(b.repo) || !isStr(b.name) || !isStr(b.label) || typeof b.seconds !== "number" || !(b.seconds >= 0)) {
+      throw new Error(`timing notes: baselines[${i}] needs kind (job|step), repo, name, seconds and label`);
+    }
+  });
+  return { annotations: annotations as Annotation[], baselines: baselines as Baseline[] };
+}
+
+export function setTimingNotes(value: TimingNotes) {
+  notes = value;
+}
+
+export function timingAnnotations(): Annotation[] {
+  return notes.annotations;
+}
 
 /** Key layout: [repo, workflow, job, pool] for jobs, [repo, workflow, job, pool, step] for steps. */
 export function baselineFor(kind: "job" | "step", key: readonly string[]): Baseline | undefined {
   const [repo = "", , job = "", , step = ""] = key;
-  return BASELINES.find((b) => {
+  return notes.baselines.find((b) => {
     if (b.kind !== kind || b.repo.toLowerCase() !== repo.toLowerCase()) return false;
     return kind === "job"
       ? job.toLowerCase() === b.name.toLowerCase()
@@ -53,7 +78,7 @@ export function baselineFor(kind: "job" | "step", key: readonly string[]): Basel
 export function annotationsFor(kind: "job" | "step" | "pool", key: readonly string[]): Annotation[] {
   const pool = kind === "pool" ? (key[0] ?? "") : (key[3] ?? "");
   const hay = (kind === "pool" ? "" : kind === "job" ? (key[2] ?? "") : `${key[2] ?? ""} ${key[4] ?? ""}`).toLowerCase();
-  return ANNOTATIONS.filter((a) => {
+  return notes.annotations.filter((a) => {
     if (a.pool && a.pool !== pool) return false;
     if (a.text && !hay.includes(a.text.toLowerCase())) return false;
     return true;
