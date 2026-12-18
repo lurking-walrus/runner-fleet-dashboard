@@ -30,6 +30,21 @@ beforeAll(() => {
 esac`,
   );
   fake("pgrep", `case "$3" in squid) echo 42 ;; *) exit 1 ;; esac`);
+  // Called as `journalctl ... --unit=<pattern> --grep=...`; prints what --grep would have kept.
+  fake(
+    "journalctl",
+    `for a; do case "$a" in --unit=*) unit="\${a#--unit=}" ;; esac; done
+case "$unit" in
+  quiet@*) exit 1 ;;
+  blip@*) echo "[ephemeral-fleet 1] 01:00:00 could not mint a JIT config for x-1-1 (attempt 1); retrying in 31s" ;;
+  stalled@*)
+    echo "[ephemeral-fleet 2] 01:00:00 GitHub POST /orgs/O/actions/runners/generate-jitconfig: HTTP 500 \\"boom\\"; rate limit left=4000 resets in 900s"
+    echo "[ephemeral-fleet 2] 01:00:00 could not mint a JIT config for x-2-1 (attempt 1); retrying in 33s"
+    echo "[ephemeral-fleet 3] 01:01:00 GitHub POST /orgs/O/actions/runners/generate-jitconfig: HTTP 403 \\"API rate limit exceeded\\"; rate limit left=0 resets in 512s"
+    echo "[ephemeral-fleet 3] 01:01:00 could not mint a JIT config for x-3-1 (attempt 2); retrying in 58s" ;;
+  noperm@*) echo "No journal files were opened due to insufficient permissions." >&2; exit 1 ;;
+esac`,
+  );
 });
 
 afterAll(() => rmSync(bin, { recursive: true, force: true }));
@@ -85,6 +100,26 @@ describe.runIf(process.platform === "linux")("fleet-agent health checks", () => 
       { name: "disk:/", ok: false, detail: expect.stringContaining("unknown check kind") },
       { name: "unit:", ok: false, detail: "missing unit name" },
     ]);
+  });
+
+  it("flags a pool whose supervisors keep failing to register", async () => {
+    const { checks } = await report("registration:quiet@*,registration:blip@*,registration:stalled@*,registration:noperm@*");
+    expect(checks).toEqual([
+      { name: "registration:quiet@*", ok: true, detail: "0 failed registrations in 10min" },
+      { name: "registration:blip@*", ok: true, detail: "1 failed registration in 10min" },
+      {
+        name: "registration:stalled@*",
+        ok: false,
+        detail:
+          '2 failed registrations in 10min; last: slot 3: GitHub POST /orgs/O/actions/runners/generate-jitconfig: HTTP 403 "API rate limit exceeded"; rate limit left=0 resets in 512s',
+      },
+      { name: "registration:noperm@*", ok: false, detail: "cannot read the journal (add the agent's user to systemd-journal)" },
+    ]);
+  });
+
+  it("does not treat an object property as a check kind", async () => {
+    const { checks } = await report("toString:x");
+    expect(checks).toEqual([{ name: "toString:x", ok: false, detail: expect.stringContaining("unknown check kind") }]);
   });
 
   it("still sends the reading when a check hangs", { timeout: 20_000 }, async () => {

@@ -57,9 +57,10 @@ host. It is a comma-separated list of at most 20 checks (the rest are ignored):
 |---|---|---|
 | `unit:<systemd system unit>` | `systemctl is-active` says `active` | Linux |
 | `process:<exact process name>` | `pgrep -x` finds it | Linux, macOS |
+| `registration:<systemd unit pattern>` | the runner supervisors in those units logged fewer than 2 failed registrations in the last 10 minutes | Linux |
 
 ```bash
-HEALTH_CHECKS=unit:docker.service,unit:mbp-ephemeral@1.service,process:squid
+HEALTH_CHECKS=unit:docker.service,unit:mbp-ephemeral@1.service,process:squid,registration:mbp-ephemeral@*
 ```
 
 Each report then carries `checks: [{ name, ok, detail }]`, where `name` is the spec and `detail` is
@@ -73,6 +74,14 @@ platform reports `ok: false`; the rest of the reading is still sent.
   retrieve unit state: Transport endpoint is not connected` while the units are running. Use an
   ordinary system user (`useradd --system --no-create-home --shell /usr/sbin/nologin fleet-agent`,
   then `User=fleet-agent` in the unit). `process:` checks work either way.
+- `registration:` counts the `... (attempt N); retrying in Ns` lines that the gh-automation-private
+  runner supervisors log for each failed registration (gh-automation-private#614). With two or
+  more in 10 minutes it fails, and `detail` carries GitHub's answer from the supervisor's
+  `GitHub <METHOD> <path>: HTTP ...` line, e.g. `3 failed registrations in 10min; last: slot 2:
+  GitHub POST /orgs/.../generate-jitconfig: HTTP 403 "API rate limit exceeded ..."; rate limit
+  left=0 resets in 512s`. It reads the system journal, so the agent's user must be in the
+  `systemd-journal` group (`usermod -aG systemd-journal fleet-agent`, then restart the agent);
+  without it the check reports `cannot read the journal`.
 - `unit:` queries the system manager, not `systemctl --user`. A unit that does not exist reports
   `inactive`.
 - `process:` matches the whole process name literally, not the command line. Linux truncates process
