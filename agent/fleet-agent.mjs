@@ -17,7 +17,10 @@
 //   INTERVAL_SECONDS       default 30; ignored in --once mode
 //   HEALTH_CHECKS          optional comma-separated checks of the runner machinery on this host, at
 //                            most 20: unit:<systemd system unit> (healthy when active) or
-//                            process:<exact process name> (healthy when `pgrep -x` finds it).
+//                            process:<exact process name> (healthy when `pgrep -x` finds it), or
+//                            registration:<systemd unit pattern> (healthy unless the runner
+//                            supervisors in those units logged REGISTRATION_FAILS or more failed
+//                            registrations in the last 10 minutes; Linux, journal access needed).
 //
 // Usage:
 //   node fleet-agent.mjs            # runs forever, posts every INTERVAL_SECONDS
@@ -27,7 +30,7 @@ import os from "node:os";
 import { execFile, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 
-const AGENT_VERSION = "0.4.0";
+const AGENT_VERSION = "0.5.0";
 
 function requireEnv(name) {
   const v = process.env[name];
@@ -54,6 +57,10 @@ const INTERVAL_MS = Number(process.env.INTERVAL_SECONDS ?? 30) * 1000;
 const ONCE = process.argv.includes("--once");
 const MAX_CHECKS = 20;
 const CHECK_TIMEOUT_MS = 5_000;
+// A registration check fails at this many failed attempts in REGISTRATION_WINDOW. One is a blip the
+// supervisor retries; two in ten minutes means the slot is stalling (gh-automation-private#614).
+const REGISTRATION_FAILS = 2;
+const REGISTRATION_WINDOW = "10min";
 const ALL_CHECKS = (process.env.HEALTH_CHECKS ?? "")
   .split(",")
   .map((s) => s.trim())
@@ -144,7 +151,7 @@ function diskUsageGb() {
 function run(command, args) {
   return new Promise((resolve) => {
     let timer;
-    const child = execFile(command, args, { encoding: "utf8" }, (error, stdout, stderr) => {
+    const child = execFile(command, args, { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
       clearTimeout(timer);
       resolve({ error, stdout, stderr });
     });
@@ -188,12 +195,41 @@ async function checkProcess(name) {
   return { ok: false, detail: "not running" };
 }
 
+// The runner supervisors (gh-automation-private tools/mbp-runner and the WSL pool) log one
+// "... (attempt N); retrying in Ns" line per failed registration, just after a "GitHub <METHOD>
+// <path>: HTTP ..." line saying what GitHub answered.
+const ATTEMPT_LINE = /\(attempt \d+\); retrying in \d+s/;
+const SUPERVISOR_PREFIX = /^\[ephemeral-fleet ([^\]]+)\] [\d:]+ /;
+
+async function checkRegistration(units) {
+  if (process.platform !== "linux") return { ok: false, detail: `registration checks are unsupported on ${process.platform}` };
+  const res = await run("journalctl", [
+    "--no-pager", "--quiet", "--output=cat", `--since=-${REGISTRATION_WINDOW}`, `--unit=${units}`,
+    "--grep=\\(attempt [0-9]+\\); retrying in|^\\[ephemeral-fleet [^]]+\\] [0-9:]+ GitHub [A-Z]+ /",
+  ]);
+  // --grep exits 1 when nothing matched: that is the healthy case.
+  if (res.timedOut || (res.error && res.error.code !== 1)) return { ok: false, detail: failureReason("journalctl", res) };
+  if (/insufficient permissions/i.test(res.stderr ?? "")) {
+    return { ok: false, detail: "cannot read the journal (add the agent's user to systemd-journal)" };
+  }
+  const lines = (res.stdout ?? "").split("\n").filter(Boolean);
+  const fails = lines.filter((l) => ATTEMPT_LINE.test(l)).length;
+  const plural = fails === 1 ? "" : "s";
+  if (fails < REGISTRATION_FAILS) return { ok: true, detail: `${fails} failed registration${plural} in ${REGISTRATION_WINDOW}` };
+  // The most useful line is GitHub's answer, if the supervisor logged one; else the attempt itself.
+  const last = [...lines].reverse().find((l) => / GitHub [A-Z]+ \//.test(l)) ?? lines.findLast((l) => ATTEMPT_LINE.test(l)) ?? "";
+  const slot = last.match(SUPERVISOR_PREFIX)?.[1];
+  const why = last.replace(SUPERVISOR_PREFIX, "");
+  return { ok: false, detail: `${fails} failed registrations in ${REGISTRATION_WINDOW}; last: ${slot ? `slot ${slot}: ` : ""}${why}` };
+}
+
 async function runCheck(spec) {
   try {
     const [, kind, target] = spec.match(/^([^:]*):(.*)$/) ?? [];
-    const check = kind === "unit" ? checkUnit : kind === "process" ? checkProcess : undefined;
+    const kinds = { unit: checkUnit, process: checkProcess, registration: checkRegistration };
+    const check = Object.hasOwn(kinds, kind) ? kinds[kind] : undefined;
     let result;
-    if (!check) result = { ok: false, detail: "unknown check kind (expected unit:<name> or process:<name>)" };
+    if (!check) result = { ok: false, detail: "unknown check kind (expected unit:, process: or registration:)" };
     else if (!target.trim()) result = { ok: false, detail: `missing ${kind} name` };
     else result = await check(target.trim());
     return { name: spec, ok: result.ok, detail: result.detail.slice(0, 200) };
