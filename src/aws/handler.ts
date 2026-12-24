@@ -2,7 +2,7 @@
 // behind a Lambda Function URL and an EventBridge rule, with the database in S3 (store.ts).
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import worker from "../index";
+import worker, { TELEMETRY_WRITTEN_HEADER } from "../index";
 import { runScheduledJob, scheduledJobFor } from "../schedule";
 import { dashboardAuthMode, requireBearer, requireDashboardAuth } from "../auth";
 import { constantTimeEqual } from "../session";
@@ -47,14 +47,26 @@ export interface App {
   limiter: LoginLimiter;
   settings: Settings;
   secrets: SecretLoader;
+  /** Host -> epoch ms of the last telemetry write this container made. See handleHttp. */
+  telemetryWrittenAt: Map<string, number>;
+  now: () => number;
 }
 
-export function createApp(opts: { blobs: BlobStore; migrations: Migration[]; dir: string; settings: Settings; secrets: SecretLoader }): App {
+export function createApp(opts: {
+  blobs: BlobStore;
+  migrations: Migration[];
+  dir: string;
+  settings: Settings;
+  secrets: SecretLoader;
+  now?: () => number;
+}): App {
   return {
     store: new SqliteOnS3(opts.blobs, opts.migrations, opts.dir),
     limiter: new LoginLimiter(opts.blobs),
     settings: opts.settings,
     secrets: opts.secrets,
+    telemetryWrittenAt: new Map(),
+    now: opts.now ?? Date.now,
   };
 }
 
@@ -138,14 +150,42 @@ async function handleHttp(app: App, event: FunctionUrlEvent): Promise<FunctionUr
   const denied = isTelemetry ? await requireBearer(makeRequest(), secrets.TELEMETRY_TOKEN!) : await requireDashboardAuth(makeRequest(), secrets);
   if (denied) return toResult(denied);
 
+  // Agents report every 30 s and index.ts keeps at most one write per host per
+  // TELEMETRY_MIN_WRITE_SECONDS, so about half of all reports are dropped there,
+  // after the database was fetched from S3 to find that out. When this container
+  // made the host's last write inside the window, the answer is already known:
+  // drop the report here, before any S3 read. (Same 204, same rule; only the
+  // read is saved. Another container's writes still go through the database.)
+  const telemetryHost = isTelemetry ? hostOf(body) : null;
+  const floorMs = (Number(app.settings.TELEMETRY_MIN_WRITE_SECONDS) || 0) * 1000;
+  if (telemetryHost && floorMs > 0) {
+    const last = app.telemetryWrittenAt.get(telemetryHost);
+    if (last !== undefined && app.now() - last < floorMs) return { statusCode: 204, headers: {}, body: "", isBase64Encoded: false };
+  }
+
   // A page view only ever writes cache rows (report_cache): losing that race is harmless.
   const onConflict = method === "GET" || method === "HEAD" ? "drop" : "retry";
+  const startedAt = app.now();
   const res = await app.store.run(isTelemetry ? "telemetry" : "main", onConflict, async (db) => {
     const r = await worker.fetch(makeRequest(), await envFor(app, db));
     // Read the body inside the session: the Response must not outlive the database it was built from.
     return { status: r.status, headers: r.headers, body: await r.text() };
   });
-  return { statusCode: res.status, headers: Object.fromEntries(res.headers), body: res.body, isBase64Encoded: false };
+  const headersOut = Object.fromEntries(res.headers);
+  if (isTelemetry && headersOut[TELEMETRY_WRITTEN_HEADER] && telemetryHost) app.telemetryWrittenAt.set(telemetryHost, startedAt);
+  delete headersOut[TELEMETRY_WRITTEN_HEADER];
+  return { statusCode: res.status, headers: headersOut, body: res.body, isBase64Encoded: false };
+}
+
+/** The `host` of a telemetry body, or null when it is not one (index.ts then answers 400). */
+function hostOf(body: string | Buffer | undefined): string | null {
+  if (body === undefined) return null;
+  try {
+    const host = (JSON.parse(body.toString()) as { host?: unknown }).host;
+    return typeof host === "string" && host.length > 0 && host.length <= 200 ? host : null;
+  } catch {
+    return null;
+  }
 }
 
 async function toResult(r: Response): Promise<FunctionUrlResult> {

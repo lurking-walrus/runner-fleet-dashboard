@@ -73,7 +73,8 @@ export default {
       // Never fails the report: just after a deploy, telemetry.db has no host_checks table until the
       // first cron run has applied the migration.
       await saveHostChecks(env.DB, payload.host, payload.checks, now).catch((err) => console.warn(`host checks not saved: ${err}`));
-      return new Response(null, { status: 204 });
+      // Tells the AWS handler this report was written, so it can skip the next ones without a read.
+      return new Response(null, { status: 204, headers: { [TELEMETRY_WRITTEN_HEADER]: "1" } });
     }
 
     // Everything else is the private dashboard — gate it.
@@ -126,6 +127,9 @@ export default {
  * largest cost line (issue #28); 60 s keeps the live numbers within a minute and changes nothing
  * the stale-telemetry check (10 min) or the 5-minute samples can see.
  */
+/** Set on a telemetry response that wrote; the AWS handler reads and removes it (src/aws/handler.ts). */
+export const TELEMETRY_WRITTEN_HEADER = "x-telemetry-written";
+
 async function telemetryIsFresh(env: Env, host: string, now: string): Promise<boolean> {
   const floorS = Number(env.TELEMETRY_MIN_WRITE_SECONDS) || 0;
   if (floorS <= 0) return false;

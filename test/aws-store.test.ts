@@ -234,6 +234,34 @@ describe("Lambda handler", () => {
     expect(blobs.objects.get(TELEMETRY_KEY)!.etag).toBe(before);
   });
 
+  it("drops a report inside the window without reading S3 when this container wrote last", async () => {
+    let t = Date.parse("2026-12-24T00:00:00Z");
+    const blobs = new MemoryBlobStore();
+    const a = createApp({
+      blobs,
+      migrations,
+      dir: tmp(),
+      settings: settingsFrom({ POLL_SCOPES: "org:Example", TELEMETRY_MIN_WRITE_SECONDS: "60" }, {}),
+      secrets: async () => SECRETS,
+      now: () => t,
+    });
+    const first = await handle(a, http("POST", "/api/telemetry", { auth: "Bearer t", body: telemetry("h", 10) }));
+    expect(first).toMatchObject({ statusCode: 204 });
+    expect(first!.headers).not.toHaveProperty("x-telemetry-written");
+    const gets = vi.spyOn(blobs, "get");
+    t += 30_000;
+    expect(await handle(a, http("POST", "/api/telemetry", { auth: "Bearer t", body: telemetry("h", 90) }))).toMatchObject({ statusCode: 204 });
+    expect(gets).not.toHaveBeenCalled();
+    // Another host has its own window.
+    await handle(a, http("POST", "/api/telemetry", { auth: "Bearer t", body: telemetry("other", 5) }));
+    expect(gets).toHaveBeenCalled();
+    gets.mockClear();
+    // Past the window the report goes to the database again, where index.ts decides.
+    t += 31_000;
+    await handle(a, http("POST", "/api/telemetry", { auth: "Bearer t", body: telemetry("h", 50) }));
+    expect(gets).toHaveBeenCalled();
+  });
+
   it("serves the pages", async () => {
     const { app: a } = app();
     const index = await handle(a, http("GET", "/", { auth: basic }));
